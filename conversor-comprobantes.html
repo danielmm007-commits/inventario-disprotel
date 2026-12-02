@@ -1867,7 +1867,7 @@ rows.addEventListener('click',e=>{
   if(rv){setCustomRecurring(items[Number(rv.dataset.recVariable)],'VARIABLE');return}
   if(p){openPdfPreview(Number(p.dataset.preview));return}
   if(d){downloadOne(Number(d.dataset.download));return}
-  if(r){items.splice(Number(r.dataset.remove),1);render()}
+  if(r){items.splice(Number(r.dataset.remove),1);refreshDuplicateFlags();refreshSalaryPaymentNumbers();render()}
 });
 pdfModalClose.addEventListener('click',closePdfPreview);
 pdfModal.addEventListener('click',e=>{if(e.target===pdfModal)closePdfPreview()});
