@@ -33,6 +33,10 @@ input[type=file]{display:none}
 .quickRecurring{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
 .quickRecurring button{border:1px solid #b9c8d1;background:#fff;border-radius:7px;padding:5px 7px;cursor:pointer;font-size:8px;font-weight:800}
 .quickRecurring button.active{background:#e8f3ff;border-color:#4e95ca;color:#0b568b}
+.duplicateGroup td{background:var(--duplicate-bg,#edf7ff)!important}
+.duplicateGroup{box-shadow:inset 5px 0 0 var(--duplicate-border,#4a90d2)}
+.duplicateMarker{display:inline-block;margin-top:5px;padding:4px 7px;border:1px solid var(--duplicate-border,#4a90d2);border-radius:7px;background:var(--duplicate-bg,#edf7ff);font-size:9px;font-weight:900;color:#17313d}
+.duplicateHint{margin-top:3px;font-size:9px;color:#415967;font-weight:600}
 
 .conf-high{background:#eaf8ef;color:#237a52}
 .conf-med{background:#fff6df;color:#8a6100}
@@ -495,9 +499,22 @@ function cleanCustomRecurringDuplicates(){
   });
   if(cleaned.length!==all.length)saveCustomRecurring(cleaned);
 }
+function recurringCatalog(){
+  // El catálogo de sugerencias incluye los recurrentes automáticos y los aprendidos,
+  // sin crear copias ni cambiar su estado mensual.
+  const all=RECURRING.concat(loadCustomRecurring());
+  const used=new Set();
+  return all.filter(r=>{
+    if(!recurringIsActive(r.id))return false;
+    const k=norm(r.concept||r.label)+'|'+norm(r.beneficiary||'');
+    if(used.has(k))return false;
+    used.add(k);
+    return true;
+  }).sort((a,b)=>String(a.label).localeCompare(String(b.label),'es'));
+}
 function recurringForItem(it){
   if(it?.manualRecurringId){
-    const manual=RECURRING.find(r=>r.id===it.manualRecurringId);
+    const manual=recurringCatalog().find(r=>r.id===it.manualRecurringId);
     if(manual)return manual;
   }
   return recurringMatch(it?.concepto,it?.beneficiario,it?.valor)||salaryRecurringForItem(it)||customRecurringForItem(it);
@@ -505,22 +522,16 @@ function recurringForItem(it){
 function availableRecurringForItem(currentIt){
   const p=controlPeriod(),ledger=loadMonthlyLedger(),data=ledger[p.key]||{};
   const occupied=new Set();
-
   for(const other of items){
     if(other===currentIt||other.error||other.duplicate)continue;
     const r=recurringForItem(other);
     if(r)occupied.add(r.id);
   }
-
-  return RECURRING.filter(r=>{
-    if(currentIt?.manualRecurringId===r.id)return true;
-    if(data[r.id]?.paid)return false;
-    if(occupied.has(r.id))return false;
-    return true;
-  });
+  return recurringCatalog().filter(r=>r.id===currentIt?.manualRecurringId||(!data[r.id]?.paid&&!occupied.has(r.id)));
 }
 function needsManualRecurringAssociation(it){
   if(it?.manualRecurringId)return true;
+  if(it?.categoria==='OTROS'&&!it?.error)return true;
   const s=norm(it?.concepto);
   const generic=[
     'PAGO','TRANSFERENCIA','COMPROBANTE','OTROS',
@@ -785,20 +796,36 @@ function duplicateKey(it){
   ].join('|');
 }
 function refreshDuplicateFlags(){
-  const seen=new Map();
+  const seen=new Map(),groups=new Map();
   items.forEach((it,idx)=>{
     it.duplicate=false;
     it.duplicateOf='';
+    it.duplicateGroup=0;
+    it.duplicatePosition=0;
     if(it.error)return;
     const key=duplicateKey(it);
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(idx);
     if(seen.has(key)){
       it.duplicate=true;
       it.duplicateOf=seen.get(key)+1;
-    }else{
-      seen.set(key,idx);
-    }
+    }else seen.set(key,idx);
   });
+  let group=0;
+  for(const indices of groups.values()){
+    if(indices.length<2)continue;
+    group++;
+    indices.forEach((idx,pos)=>{
+      items[idx].duplicateGroup=group;
+      items[idx].duplicatePosition=pos+1;
+    });
+  }
 }
+const DUPLICATE_COLORS=[
+  ['#e1f1ff','#3981c4'],['#efe6ff','#8764c7'],['#e1f8ee','#328e70'],
+  ['#fff0d5','#c38a27'],['#ffe6ed','#c86687'],['#e2f5f8','#328d9d'],
+  ['#f4efd9','#998335'],['#ececfe','#7470c6']
+];
 function detect(text,fileName=''){
   const lines=tokenize(text).map(x=>x.replace(/\s{2,}/g,' '));const transactionId=detectTransactionId(lines);const originOwner=detectOriginOwner(lines);const originSuffix=detectOriginAccountSuffix(lines);const cntCounterpart=detectCntCounterpart(lines);const serviceContract=detectServiceContract(lines);
   const ownNames=['CARLOS DANIEL MOLINA MUÑOZ','CARLOS MOLINA MUÑOZ','MOLINA MUÑOZ CARLOS DANIEL'];
@@ -1565,14 +1592,17 @@ function render(){
   items.forEach(syncFinalClassification);
   if(!items.length){rows.innerHTML='<tr><td colspan="6"><div class="empty">Todavía no has cargado comprobantes.</div></td></tr>';downloadAllBtn.disabled=true;confirmPaymentsBtn.disabled=true;return}
   const visible=items.filter(x=>(activeCategory==='TODOS'||x.categoria===activeCategory)&&(activeOrigin==='TODOS'||x.originGroup===activeOrigin));
-  rows.innerHTML=visible.map(it=>{const i=items.indexOf(it);const review=needsReviewHighlight(it);const autoRec=recurringMatch(it?.concepto,it?.beneficiario,it?.valor)||salaryRecurringForItem(it);const cr=customRecurringForItem(it);return `<tr data-item-index="${i}" class="${review?'reviewMissing':''}">
-    <td><div class="fileName">${escapeHtml(it.file.name)}</div><div class="sub">${(it.file.size/1024).toFixed(0)} KB</div></td>
+  rows.innerHTML=visible.map(it=>{const i=items.indexOf(it);const review=needsReviewHighlight(it);const autoRec=recurringMatch(it?.concepto,it?.beneficiario,it?.valor)||salaryRecurringForItem(it);const cr=customRecurringForItem(it);
+    const colors=it.duplicateGroup?DUPLICATE_COLORS[(it.duplicateGroup-1)%DUPLICATE_COLORS.length]:null;
+    const dupeStyle=colors?' style="--duplicate-bg:'+colors[0]+';--duplicate-border:'+colors[1]+'"':'';
+    return `<tr data-item-index="${i}" class="${review?'reviewMissing':''} ${colors?'duplicateGroup':''}"${dupeStyle}>
+    <td><div class="fileName">${escapeHtml(it.file.name)}</div><div class="sub">${(it.file.size/1024).toFixed(0)} KB</div>${it.duplicateGroup?'<div class="duplicateMarker">GRUPO '+it.duplicateGroup+' · '+(it.duplicate?'REPETIDO':'ORIGINAL')+'</div><div class="duplicateHint">'+(it.duplicate?'Copia del archivo de fila '+it.duplicateOf:'Coincide con '+(items.filter(x=>x.duplicateGroup===it.duplicateGroup).length-1)+' archivo(s) cargado(s)')+'</div>':''}</td>
     <td>
       <input class="${(!it.concepto||norm(it.concepto)==='SIN DESCRIPCION'||norm(it.concepto)==='SIN CONCEPTO')?'fieldMissing':''}" data-i="${i}" data-k="concepto" value="${attr(upperText(it.concepto))}" placeholder="EJ. SUELDO OCTUBRE">
       ${it.serviceContract?'<div class="sub">CONTRATO: '+escapeHtml(it.serviceContract)+'</div>':''}
       ${needsManualRecurringAssociation(it)?`
       <select data-i="${i}" data-k="manualRecurringId" style="margin-top:6px">
-        <option value="">${availableRecurringForItem(it).length?'ASOCIAR A RECORDATORIO...':'SIN RECORDATORIOS PENDIENTES'}</option>
+        <option value="">${availableRecurringForItem(it).length?'USAR NOMBRE RECURRENTE APRENDIDO...':'SIN NOMBRES RECURRENTES DISPONIBLES'}</option>
         ${availableRecurringForItem(it).map(r=>'<option value="'+attr(r.id)+'" '+(it.manualRecurringId===r.id?'selected':'')+'>'+escapeHtml(r.label)+'</option>').join('')}
       </select>
       ${it.manualRecurringId?'<div class="sub" style="margin-top:4px"><b>ASOCIACIÓN MANUAL</b></div>':''}
@@ -1802,13 +1832,18 @@ rows.addEventListener('change',e=>{
 
   if(key==='manualRecurringId'){
     it.manualRecurringId=el.value||'';
-    const r=RECURRING.find(x=>x.id===it.manualRecurringId);
+    const r=recurringCatalog().find(x=>x.id===it.manualRecurringId);
     if(r){
       it.manualConcept=true;
-      it.concepto=r.label;
+      it.concepto=upperText(r.concept||r.label);
+      if(r.beneficiary){
+        it.manualBeneficiary=true;
+        it.beneficiario=upperText(r.beneficiary);
+      }
       if(r.id.startsWith('ARR_'))it.categoria='ARRIENDOS';
       else if(r.id.startsWith('CNT_')||r.id.startsWith('ENE_'))it.categoria='SERVICIOS BÁSICOS';
       else it.categoria='OTROS';
+      if(!it.manualFinalClass)syncFinalClassification(it);
     }
     render();
     return;
